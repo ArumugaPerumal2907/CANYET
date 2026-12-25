@@ -185,7 +185,7 @@
 }
 
 
-/* CONNECT live AI mentor */
+/* CANYET live AI mentor */
 .chat-messages { display: flex; flex-direction: column; gap: 14px; }
 .chat-message { padding: 12px; border-radius: 9px; font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
 .chat-message.user { background: #edf2eb; margin-left: 20px; }

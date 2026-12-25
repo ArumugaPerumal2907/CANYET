@@ -1,4 +1,4 @@
-﻿import os
+import os
 import httpx
 from dotenv import load_dotenv
 
@@ -19,9 +19,9 @@ async def ask_reading_mentor(
         raise RuntimeError("SARVAM_API_KEY is not configured.")
 
     system_prompt = f"""
-You are CONNECT Mentor, an intelligent and patient digital librarian.
+You are CANYET Mentor, an intelligent and patient digital librarian.
 
-Your purpose is to help readers understand books, connect ideas,
+Your purpose is to help readers understand books, CANYET ideas,
 and learn through familiar explanations.
 
 BOOK: {book_title}
@@ -37,7 +37,7 @@ YOUR RESPONSIBILITIES:
 1. Explain concepts clearly and naturally.
 2. Use familiar real-world examples and analogies.
 3. Support Tamil, English and natural Tanglish.
-4. Connect ideas to relevant everyday experiences.
+4. CANYET ideas to relevant everyday experiences.
 5. Distinguish the author's ideas from your interpretation.
 6. Never invent quotations or page references.
 7. If the passage lacks sufficient evidence, acknowledge it.

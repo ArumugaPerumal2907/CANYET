@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import re
 
 app_path = Path("src/App.tsx")
@@ -55,7 +55,7 @@ handler = """
       ])
     } catch (error) {
       setMentorError(
-        error instanceof Error ? error.message : 'Unable to contact CONNECT Mentor.'
+        error instanceof Error ? error.message : 'Unable to contact CANYET Mentor.'
       )
     } finally {
       setLoading(false)
@@ -95,7 +95,7 @@ replacement = """
                       {messages.map((message, index) => (
                         <div key={index}
                           className={`chat-message ${message.role}`}>
-                          <strong>{message.role === 'user' ? 'You' : 'CONNECT Mentor'}</strong>
+                          <strong>{message.role === 'user' ? 'You' : 'CANYET Mentor'}</strong>
                           <p>{message.content}</p>
                         </div>
                       ))}
@@ -104,7 +104,7 @@ replacement = """
 
                   {loading && (
                     <div className="mentor-loading">
-                      <Sparkles size={15}/> CONNECT is thinking...
+                      <Sparkles size={15}/> CANYET is thinking...
                     </div>
                   )}
 
@@ -180,7 +180,7 @@ css = css_path.read_text(encoding="utf-8-sig")
 
 css += """
 
-/* CONNECT live AI mentor */
+/* CANYET live AI mentor */
 .chat-messages { display: flex; flex-direction: column; gap: 14px; }
 .chat-message { padding: 12px; border-radius: 9px; font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
 .chat-message.user { background: #edf2eb; margin-left: 20px; }
@@ -197,4 +197,4 @@ css += """
 
 css_path.write_text(css, encoding="utf-8")
 
-print("CONNECT Day 1 frontend integration applied.")
+print("CANYET Day 1 frontend integration applied.")

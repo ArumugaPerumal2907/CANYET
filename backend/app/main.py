@@ -1,10 +1,10 @@
-﻿from fastapi import FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routes.mentor import router as mentor_router
 
 app = FastAPI(
-    title="CONNECT API",
+    title="CANYET API",
     description="Connected Digital Library and AI Knowledge Platform",
     version="0.2.0"
 )
@@ -23,7 +23,7 @@ app.include_router(mentor_router)
 @app.get("/")
 def root():
     return {
-        "project": "CONNECT",
+        "project": "CANYET",
         "status": "running",
         "version": "0.2.0"
     }

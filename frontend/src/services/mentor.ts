@@ -41,12 +41,12 @@ export async function askMentor(
 
   if (!response.ok) {
     throw new Error(
-      data.detail || `CONNECT API error: ${response.status}`
+      data.detail || `CANYET API error: ${response.status}`
     );
   }
 
   if (!data.success || !data.answer) {
-    throw new Error("CONNECT Mentor returned an empty response.");
+    throw new Error("CANYET Mentor returned an empty response.");
   }
 
   return data as MentorResponse;

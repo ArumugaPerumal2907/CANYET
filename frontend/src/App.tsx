@@ -57,7 +57,7 @@ const books: Book[] = [
     chapters: ['The Beginning', 'The Journey', 'The Treasure']
   },
   {
-    id: 6, title: 'Introduction to AI', author: 'CONNECT Learning',
+    id: 6, title: 'Introduction to AI', author: 'CANYET Learning',
     category: 'Technology',
     description: 'An introductory journey through artificial intelligence and intelligent systems.',
     color: '#c9e1e6', accent: '#255267',
@@ -76,7 +76,7 @@ function BookCover({ book, large = false }: { book: Book; large?: boolean }) {
     <div className={`book-cover ${large ? 'book-cover-large' : ''}`} style={{
       background: book.color, color: book.accent
     }}>
-      <div className="cover-top">CONNECT EDITIONS</div>
+      <div className="cover-top">CANYET EDITIONS</div>
       <div className="cover-decoration">✳</div>
       <div className="cover-title">{book.title}</div>
       <div className="cover-author">{book.author}</div>
@@ -140,7 +140,7 @@ function App() {
       ])
     } catch (error) {
       setMentorError(
-        error instanceof Error ? error.message : 'Unable to contact CONNECT Mentor.'
+        error instanceof Error ? error.message : 'Unable to contact CANYET Mentor.'
       )
     } finally {
       setLoading(false)
@@ -160,7 +160,7 @@ function App() {
       <aside className="sidebar">
         <button className="brand" onClick={() => setPage('home')}>
           <div className="brand-mark">C</div>
-          <span>CONNECT<span className="brand-dot">.</span></span>
+          <span>CANYET<span className="brand-dot">.</span></span>
         </button>
 
         <div className="side-section-label">WORKSPACE</div>
@@ -192,7 +192,7 @@ function App() {
           <div className="mentor-card">
             <div className="mentor-icon"><Sparkles size={17}/></div>
             <strong>Your AI reading mentor</strong>
-            <p>Understand ideas. Connect knowledge.</p>
+            <p>Understand ideas. CANYET knowledge.</p>
             <button onClick={() => openBook(books[0])}>Start exploring <ArrowRight size={14}/></button>
           </div>
           <div className="profile-row">
@@ -225,8 +225,8 @@ function App() {
             <section className="welcome-row">
               <div>
                 <div className="eyebrow"><span className="eyebrow-line"/> YOUR SPACE TO GROW</div>
-                <h1>{page === 'home' ? <>A library of ideas.<br/><em>A world of connections.</em></> : page === 'explore' ? <>Explore the world<br/><em>of knowledge.</em></> : page === 'library' ? <>Your personal<br/><em>reading space.</em></> : page === 'knowledge' ? <>Connect what<br/><em>you discover.</em></> : page === 'community' ? <>Knowledge grows<br/><em>when shared.</em></> : <>Share your ideas.<br/><em>Publish your work.</em></>}</h1>
-                <p className="welcome-copy">Discover books, understand new perspectives and connect with readers who share your curiosity.</p>
+                <h1>{page === 'home' ? <>A library of ideas.<br/><em>A world of connections.</em></> : page === 'explore' ? <>Explore the world<br/><em>of knowledge.</em></> : page === 'library' ? <>Your personal<br/><em>reading space.</em></> : page === 'knowledge' ? <>CANYET what<br/><em>you discover.</em></> : page === 'community' ? <>Knowledge grows<br/><em>when shared.</em></> : <>Share your ideas.<br/><em>Publish your work.</em></>}</h1>
+                <p className="welcome-copy">Discover books, understand new perspectives and CANYET with readers who share your curiosity.</p>
               </div>
               <div className="welcome-art">
                 <div className="art-orbit orbit-one"/>
@@ -341,7 +341,7 @@ function App() {
               <aside className="ai-panel">
                 <div className="ai-header">
                   <div className="ai-heading-icon"><Sparkles size={17}/></div>
-                  <div><strong>CONNECT Mentor</strong><span>Your reading companion</span></div>
+                  <div><strong>CANYET Mentor</strong><span>Your reading companion</span></div>
                   <button className="icon-button" onClick={() => setAssistantOpen(false)}><PanelRightClose size={17}/></button>
                 </div>
                 <div className="ai-context"><BookOpen size={14}/><span>Reading: {selectedBook.title}</span></div>
@@ -372,7 +372,7 @@ function App() {
                       {messages.map((message, index) => (
                         <div key={index}
                           className={`chat-message ${message.role}`}>
-                          <strong>{message.role === 'user' ? 'You' : 'CONNECT Mentor'}</strong>
+                          <strong>{message.role === 'user' ? 'You' : 'CANYET Mentor'}</strong>
                           <p>{message.content}</p>
                         </div>
                       ))}
@@ -381,7 +381,7 @@ function App() {
 
                   {loading && (
                     <div className="mentor-loading">
-                      <Sparkles size={15}/> CONNECT is thinking...
+                      <Sparkles size={15}/> CANYET is thinking...
                     </div>
                   )}
 
