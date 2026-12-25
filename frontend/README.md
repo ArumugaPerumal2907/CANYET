@@ -30,3 +30,10 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+
+## Brand identity
+
+**CANYET — You still can.**
+
+CANYET is a standalone name built around possibility, curiosity and continuous learning. It is a digital space to read, question, connect ideas and discover.
