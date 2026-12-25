@@ -1,0 +1,13 @@
+﻿.env
+*.env
+!.env.example
+.venv/
+**/.venv/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+
+# Temporary diagnostic scripts
+check_sarvam_key.py
+verify_sarvam.py
