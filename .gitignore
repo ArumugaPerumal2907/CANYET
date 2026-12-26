@@ -11,3 +11,11 @@ __pycache__/
 # Temporary diagnostic scripts
 check_sarvam_key.py
 verify_sarvam.py
+
+# CANYET runtime data: keep user content and database out of Git
+backend/data/
+backend/storage/
+backend/.env
+backend/.env.*
+!backend/.env.example
+_backups/

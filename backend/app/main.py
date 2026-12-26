@@ -2,6 +2,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routes.mentor import router as mentor_router
+from app.routes.books import router as books_router
+from app.routes.ocr import router as ocr_router
+from app.routes.reader import router as reader_router
 
 app = FastAPI(
     title="CANYET API",
@@ -18,6 +21,9 @@ app.add_middleware(
 )
 
 app.include_router(mentor_router)
+app.include_router(books_router)
+app.include_router(ocr_router)
+app.include_router(reader_router)
 
 
 @app.get("/")
