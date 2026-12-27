@@ -1,0 +1,12 @@
+
+/* Local semantic-engine status: the UI reports what is actually available. */
+.kb-semantic-note .kb-engine-ready { color:#286447; font-weight:650; }
+.kb-semantic-note .kb-engine-warning { color:#93602b; font-weight:650; }
+.kb-control-row .kb-filter select { min-width:220px; }
+@media (max-width:600px) {
+  .kb-control-row .kb-filter select { min-width:0; }
+}
+.kb-engine-strip { margin:0 0 12px; padding:9px 12px; border-radius:9px; font-size:12px; line-height:1.5; }
+.kb-engine-strip.ready { color:#24583f; background:#e8f0e7; }
+.kb-engine-strip.warning { color:#80552b; background:#f7edda; }
+.kb-engine-strip strong { color:inherit; }
