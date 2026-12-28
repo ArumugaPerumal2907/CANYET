@@ -1,0 +1,519 @@
+﻿diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 2f8b3c8..60ea382 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -1,15 +1,20 @@
+-import { useMemo, useState } from 'react'
++import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
+ import {
+   Search, Bell, ChevronRight, Home, Compass,
+   BookOpen, Bookmark, Network, Users, PenLine, Settings,
+   ArrowRight, Clock3, Sparkles, Send, Languages, LibraryBig, Quote,
+-  MoreHorizontal, PanelRightClose, PanelRightOpen
++  MoreHorizontal, PanelRightClose, PanelRightOpen, FileText, UploadCloud
+ } from 'lucide-react'
+ import './App.css'
+ import { askMentor, type MentorMessage } from './services/mentor'
++import {
++  fetchLibrary, fetchBookPage, fetchReaderState,
++  saveProgress, uploadPdf, pdfFileUrl,
++  type LibraryBook, type ReaderPage
++} from './services/reader'
+ 
+ type Book = {
+-  id: number
++  id: number | string
+   title: string
+   author: string
+   category: string
+@@ -18,6 +23,9 @@ type Book = {
+   accent: string
+   progress?: number
+   chapters: string[]
++  isUploaded?: boolean
++  pageCount?: number
++  filename?: string
+ }
+ 
+ const books: Book[] = [
+@@ -71,13 +79,62 @@ const sampleText = [
+   'Nobody is crazy. People make financial decisions based on the information they have, their own experiences, and the mental models they have developed over time.',
+ ]
+ 
++
++function toUploadedBook(item: LibraryBook): Book {
++  return {
++    id: item.id,
++    title: item.title,
++    author: item.author || 'Unknown author',
++    category: 'Uploaded PDF',
++    description: 'A document in your personal CANYET library.',
++    color: '#e5ece2',
++    accent: '#345541',
++    chapters: Array.from(
++      { length: item.page_count },
++      (_, index) => `Page ${index + 1}`
++    ),
++    isUploaded: true,
++    pageCount: item.page_count,
++    filename: item.filename
++  }
++}
++
++function formatOcrText(raw: string): string {
++  const rows = [...raw.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
++
++  if (rows.length > 0) {
++    const formatted = rows.map(row => {
++      const cells = [...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
++      return cells
++        .map(cell => cell[1].replace(/<[^>]*>/g, '').trim())
++        .filter(Boolean)
++        .join('  | ')
++    }).filter(Boolean)
++
++    if (formatted.length > 0) return formatted.join('\n')
++  }
++
++  return raw
++    .replace(/<br\s*\/?>/gi, '\n')
++    .replace(/<\/(?:tr|p|div|li)>/gi, '\n')
++    .replace(/<\/?[^>]+>/g, '')
++    .replace(/&nbsp;/gi, ' ')
++    .replace(/&amp;/gi, '&')
++    .replace(/&lt;/gi, '<')
++    .replace(/&gt;/gi, '>')
++    .replace(/&quot;/gi, '"')
++    .replace(/&#39;/gi, "'")
++    .replace(/\n{3,}/g, '\n\n')
++    .trim()
++}
++
+ function BookCover({ book, large = false }: { book: Book; large?: boolean }) {
+   return (
+     <div className={`book-cover ${large ? 'book-cover-large' : ''}`} style={{
+       background: book.color, color: book.accent
+     }}>
+       <div className="cover-top">CANYET EDITIONS</div>
+-      <div className="cover-decoration">Γ£│</div>
++      <div className="cover-decoration">╬ô┬úΓöé</div>
+       <div className="cover-title">{book.title}</div>
+       <div className="cover-author">{book.author}</div>
+       <div className="cover-bottom">A READING JOURNEY</div>
+@@ -97,24 +154,160 @@ function App() {
+   const [messages, setMessages] = useState<MentorMessage[]>([])
+   const [loading, setLoading] = useState(false)
+   const [mentorError, setMentorError] = useState('')
++  const [uploadedBooks, setUploadedBooks] = useState<Book[]>([])
++  const [libraryError, setLibraryError] = useState('')
++  const [uploading, setUploading] = useState(false)
++  const [uploadNotice, setUploadNotice] = useState('')
++  const [uploadError, setUploadError] = useState('')
++  const [readerPage, setReaderPage] = useState<ReaderPage | null>(null)
++  const [readerLoading, setReaderLoading] = useState(false)
++  const [readerError, setReaderError] = useState('')
++  const [selectedPassage, setSelectedPassage] = useState('')
++
++
++
++
++  const refreshUploadedBooks = async () => {
++    setLibraryError('')
++    try {
++      const items = await fetchLibrary()
++      setUploadedBooks(items.map(toUploadedBook))
++    } catch (error) {
++      setLibraryError(
++        error instanceof Error ? error.message : 'Unable to load uploaded books.'
++      )
++    }
++  }
++
++  useEffect(() => {
++    void refreshUploadedBooks()
++  }, [])
++
++  useEffect(() => {
++    if (page !== 'reader' || !selectedBook.isUploaded) return
+ 
++    let cancelled = false
++    setReaderLoading(true)
++    setReaderPage(null)
++    setReaderError('')
++
++    fetchBookPage(String(selectedBook.id), chapter + 1)
++      .then(result => {
++        if (!cancelled) setReaderPage(result)
++      })
++      .catch(error => {
++        if (!cancelled) {
++          setReaderError(
++            error instanceof Error ? error.message : 'Unable to load OCR text.'
++          )
++        }
++      })
++      .finally(() => {
++        if (!cancelled) setReaderLoading(false)
++      })
++
++    return () => {
++      cancelled = true
++    }
++  }, [page, selectedBook, chapter])
++
++  const handlePdfUpload = async (event: ChangeEvent<HTMLInputElement>) => {
++    const input = event.currentTarget
++    const file = input.files?.[0]
++    if (!file) return
++
++    setUploading(true)
++    setUploadNotice('')
++    setUploadError('')
++
++    try {
++      const uploaded = await uploadPdf(file)
++      setUploadedBooks(current => [
++        toUploadedBook(uploaded),
++        ...current.filter(book => book.id !== uploaded.id)
++      ])
++      setUploadNotice(`"${uploaded.title}" was added to your library.`)
++    } catch (error) {
++      setUploadError(
++        error instanceof Error ? error.message : 'PDF upload failed.'
++      )
++    } finally {
++      setUploading(false)
++      input.value = ''
++    }
++  }
++
++  const captureSelectedPassage = () => {
++    const selected = window.getSelection()?.toString().trim() || ''
++    if (selected) setSelectedPassage(selected.slice(0, 12000))
++  }
+ 
+   const filteredBooks = useMemo(() => books.filter(book =>
+     (category === 'All' || book.category.toLowerCase().includes(category.toLowerCase())) &&
+     `${book.title} ${book.author} ${book.category}`.toLowerCase().includes(query.toLowerCase())
+   ), [category, query])
+ 
++  const filteredUploadedBooks = useMemo(() =>
++    uploadedBooks.filter(book =>
++      `${book.title} ${book.author} ${book.filename || ''}`
++        .toLowerCase().includes(query.toLowerCase())
++    ), [uploadedBooks, query])
++
+   const openBook = (book: Book) => {
+     setSelectedBook(book)
+     setChapter(0)
++    setReaderPage(null)
++    setReaderError('')
++    setSelectedPassage('')
++    setMessages([])
+     setPage('reader')
++
++    if (book.isUploaded) {
++      void fetchReaderState(String(book.id))
++        .then(state => {
++          const maxPage = book.pageCount || 1
++          const savedPage = Math.max(
++            1,
++            Math.min(maxPage, state.progress.page_number || 1)
++          )
++          setChapter(savedPage - 1)
++        })
++        .catch(error => {
++          console.error('Unable to restore reading progress:', error)
++        })
++    }
+   }
+ 
+ 
++  const changeChapter = (nextChapter: number) => {
++    const maximum = selectedBook.chapters.length - 1
++    const safePage = Math.max(0, Math.min(maximum, nextChapter))
++
++    setChapter(safePage)
++    setSelectedPassage('')
++
++    if (selectedBook.isUploaded) {
++      void saveProgress(String(selectedBook.id), safePage + 1).catch(error => {
++        console.error('Unable to save reading progress:', error)
++      })
++    }
++  }
++
+   const sendMessage = async (text?: string) => {
+     const question = (text ?? prompt).trim()
+     if (!question || loading) return
+ 
++    const passage = selectedBook.isUploaded
++      ? (selectedPassage.trim() || readerPage?.content?.trim() || '')
++      : sampleText.join('\\n\\n')
++
++    if (!passage) {
++      setMentorError(
++        'This page has no extracted text yet. Select a page with available OCR text.'
++      )
++      return
++    }
++
+     const updatedMessages: MentorMessage[] = [
+       ...messages,
+       { role: 'user', content: question }
+@@ -129,7 +322,7 @@ function App() {
+       const result = await askMentor({
+         book_title: selectedBook.title,
+         chapter_title: selectedBook.chapters[chapter],
+-        passage: sampleText.join('\n\n'),
++        passage: passage.slice(0, 12000),
+         question,
+         history: messages.slice(-8)
+       })
+@@ -213,7 +406,7 @@ function App() {
+             <div className="search-box">
+               <Search size={16}/>
+               <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search books, authors, ideas..."/>
+-              <kbd>Γîÿ K</kbd>
++              <kbd>╬ô├«├┐ K</kbd>
+             </div>
+             <button className="icon-button" aria-label="Notifications"><Bell size={18}/></button>
+             <div className="avatar small-avatar">A</div>
+@@ -264,6 +457,64 @@ function App() {
+               </div>
+             </section>
+ 
++
++            <section className="section-block">
++              <div className="section-heading">
++                <div>
++                  <div className="eyebrow">YOUR PERSONAL COLLECTION</div>
++                  <h2>Your uploaded books</h2>
++                </div>
++                <label className="primary-button upload-control">
++                  <UploadCloud size={15}/>
++                  {uploading ? 'Uploading...' : 'Upload PDF'}
++                  <input
++                    type="file"
++                    accept=".pdf,application/pdf"
++                    hidden
++                    disabled={uploading}
++                    onChange={handlePdfUpload}
++                  />
++                </label>
++              </div>
++
++              {uploadNotice && <div className="upload-notice">{uploadNotice}</div>}
++              {uploadError && <div className="upload-error">{uploadError}</div>}
++              {libraryError && (
++                <div className="upload-error">
++                  {libraryError}
++                  <button className="text-link" onClick={() => void refreshUploadedBooks()}>
++                    Retry
++                  </button>
++                </div>
++              )}
++
++              <div className="book-grid">
++                {filteredUploadedBooks.map(book => (
++                  <button
++                    className="book-card"
++                    key={String(book.id)}
++                    onClick={() => openBook(book)}
++                  >
++                    <div className="book-card-cover">
++                      <BookCover book={book}/>
++                      <span className="book-card-open"><ArrowRight size={16}/></span>
++                    </div>
++                    <strong>{book.title}</strong>
++                    <span>{book.author}</span>
++                    <small>{book.pageCount} pages ? Uploaded PDF</small>
++                  </button>
++                ))}
++
++                {filteredUploadedBooks.length === 0 && (
++                  <div className="empty-state">
++                    {uploadedBooks.length === 0
++                      ? 'Your personal collection is empty. Upload a PDF to start reading.'
++                      : 'No uploaded books match your search.'}
++                  </div>
++                )}
++              </div>
++            </section>
++
+             <section className="section-block">
+               <div className="section-heading">
+                 <div><div className="eyebrow">CURATED FOR CURIOUS MINDS</div><h2>Explore the shelves</h2></div>
+@@ -300,40 +551,140 @@ function App() {
+               <div className="outline-book"><BookCover book={selectedBook}/></div>
+               <div className="outline-title">{selectedBook.title}</div>
+               <div className="outline-author">{selectedBook.author}</div>
+-              <div className="outline-label">CONTENTS</div>
+-              {selectedBook.chapters.map((c,i) => (
+-                <button key={c} className={`chapter-item ${chapter === i ? 'current' : ''}`} onClick={() => setChapter(i)}>
+-                  <span>{String(i+1).padStart(2,'0')}</span>{c}
+-                </button>
+-              ))}
++              {selectedBook.isUploaded ? (
++                <>
++                  <div className="outline-label">DOCUMENT</div>
++                  <div className="document-meta">
++                    <FileText size={14}/>
++                    <span>{selectedBook.filename}</span>
++                  </div>
++                  <div className="outline-label">GO TO PAGE</div>
++                  <input
++                    className="page-jump-input"
++                    type="number"
++                    min={1}
++                    max={selectedBook.pageCount || 1}
++                    value={chapter + 1}
++                    onChange={event => {
++                      const value = Number(event.target.value)
++                      if (
++                        Number.isInteger(value) &&
++                        value >= 1 &&
++                        value <= (selectedBook.pageCount || 1)
++                      ) changeChapter(value - 1)
++                    }}
++                  />
++                </>
++              ) : (
++                <>
++                  <div className="outline-label">CONTENTS</div>
++                  {selectedBook.chapters.map((c,i) => (
++                    <button key={c} className={`chapter-item ${chapter === i ? 'current' : ''}`} onClick={() => changeChapter(i)}>
++                      <span>{String(i+1).padStart(2,'0')}</span>{c}
++                    </button>
++                  ))}
++                </>
++              )}
+               <div className="outline-bottom"><Bookmark size={15}/> My bookmarks</div>
+             </aside>
+ 
+             <article className="reading-canvas">
+               <div className="reading-toolbar">
+-                <span>CHAPTER {chapter+1} / {selectedBook.chapters.length}</span>
++                <span>{selectedBook.isUploaded
++                  ? `PAGE ${chapter + 1} / ${selectedBook.pageCount}`
++                  : `CHAPTER ${chapter + 1} / ${selectedBook.chapters.length}`}</span>
+                 <div>
+                   <button className="icon-button" onClick={() => setBookmarked(!bookmarked)} title="Bookmark"><Bookmark size={17} fill={bookmarked ? 'currentColor' : 'none'}/></button>
+                   <button className="icon-button" title="Reading options"><MoreHorizontal size={19}/></button>
+                 </div>
+               </div>
+-              <div className="book-page">
+-                <div className="page-category">{selectedBook.category.toUpperCase()}</div>
+-                <h1>{selectedBook.chapters[chapter]}</h1>
+-                <div className="chapter-rule"/>
+-                <p className="chapter-intro">Ideas become powerful when we take the time to understand them.</p>
+-                {sampleText.map((paragraph,i) => <p className="book-paragraph" key={i}>{paragraph}</p>)}
+-                <blockquote>
+-                  <Quote size={20}/>
+-                  <p>The way we see the world is shaped by the experiences we bring to it.</p>
+-                </blockquote>
+-                <p className="book-paragraph">{sampleText[1]}</p>
+-                <div className="page-number">ΓÇö {chapter+1} ΓÇö</div>
+-              </div>
++
++              {selectedBook.isUploaded ? (
++                <div className="uploaded-reader-content">
++                  <div className="uploaded-pdf-frame">
++                    <iframe
++                      key={`${selectedBook.id}-${chapter + 1}`}
++                      className="uploaded-pdf-viewer"
++                      title={`PDF page ${chapter + 1}`}
++                      src={`${pdfFileUrl(String(selectedBook.id))}#page=${chapter + 1}&toolbar=0&navpanes=0`}
++                    />
++                  </div>
++
++                  <section className="ocr-transcript">
++                    <div className="ocr-transcript-heading">
++                      <div>
++                        <div className="eyebrow">TEXT EXTRACTION</div>
++                        <h2>Page {chapter + 1} text</h2>
++                      </div>
++                      {readerPage?.content?.trim() && (
++                        <span className="ocr-status">Text available</span>
++                      )}
++                    </div>
++
++                    {readerLoading ? (
++                      <p className="ocr-state">Loading page text...</p>
++                    ) : readerError ? (
++                      <p className="ocr-state ocr-pending">{readerError}</p>
++                    ) : readerPage?.content?.trim() ? (
++                      <>
++                        <pre className="ocr-content" onMouseUp={captureSelectedPassage}>
++                          {formatOcrText(readerPage.content)}
++                        </pre>
++                        {selectedPassage && (
++                          <div className="ocr-selection-actions">
++                            <span>Passage selected</span>
++                            <button
++                              className="text-link"
++                              onClick={() => void sendMessage(
++                                'Explain this selected passage simply.'
++                              )}
++                            >
++                              Ask Mentor
++                            </button>
++                            <button
++                              className="text-link"
++                              onClick={() => setSelectedPassage('')}
++                            >
++                              Clear
++                            </button>
++                          </div>
++                        )}
++                      </>
++                    ) : (
++                      <div className="ocr-pending">
++                        <strong>Text extraction is not available for this page yet.</strong>
++                        <p>
++                          The original PDF is displayed above. OCR has not been
++                          imported for this page, so the Mentor cannot yet use
++                          its contents.
++                        </p>
++                      </div>
++                    )}
++                  </section>
++                </div>
++              ) : (
++                <div className="book-page">
++                  <div className="page-category">{selectedBook.category.toUpperCase()}</div>
++                  <h1>{selectedBook.chapters[chapter]}</h1>
++                  <div className="chapter-rule"/>
++                  <p className="chapter-intro">
++                    Ideas become powerful when we take the time to understand them.
++                  </p>
++                  {sampleText.map((paragraph,i) => (
++                    <p className="book-paragraph" key={i}>{paragraph}</p>
++                  ))}
++                  <blockquote>
++                    <Quote size={20}/>
++                    <p>The way we see the world is shaped by the experiences we bring to it.</p>
++                  </blockquote>
++                  <p className="book-paragraph">{sampleText[1]}</p>
++                  <div className="page-number">? {chapter+1} ?</div>
++                </div>
++              )}
+               <div className="reader-footer">
+-                <button onClick={() => setChapter(Math.max(0,chapter-1))} disabled={chapter===0}>Previous chapter</button>
+-                <span>Reading preview ┬╖ Sample text</span>
+-                <button onClick={() => setChapter(Math.min(selectedBook.chapters.length-1,chapter+1))} disabled={chapter===selectedBook.chapters.length-1}>Next chapter <ArrowRight size={14}/></button>
++                <button onClick={() => changeChapter(chapter - 1)} disabled={chapter===0}>Previous chapter</button>
++                <span>Reading preview Γö¼Γòû Sample text</span>
++                <button onClick={() => changeChapter(chapter + 1)} disabled={chapter===selectedBook.chapters.length-1}>Next chapter <ArrowRight size={14}/></button>
+               </div>
+             </article>
+ 
+@@ -403,7 +754,7 @@ function App() {
+         }
+       }}
+       placeholder="Ask your reading mentor..." rows={3}/>
+-                  <div className="ai-input-bottom"><span><Languages size={14}/> Sarvam AI ┬╖ Language-aware</span><button disabled={!prompt.trim() || loading} onClick={() => void sendMessage()} title="Send message"><Send size={16}/></button></div>
++                  <div className="ai-input-bottom"><span><Languages size={14}/> Sarvam AI Γö¼Γòû Language-aware</span><button disabled={!prompt.trim() || loading} onClick={() => void sendMessage()} title="Send message"><Send size={16}/></button></div>
+                 </div>
+               </aside>
+             ) : (

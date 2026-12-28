@@ -218,7 +218,7 @@ def _upsert_edge(conn: sqlite3.Connection, edge: dict[str, Any]) -> None:
 
 
 def _semantic_settings() -> dict[str, Any]:
-    """Read local Ollama configuration and report readiness without making a generation call."""
+    """Read local Ollama and Sarvam configuration without making a generation call."""
     base_url = os.getenv("CANYET_OLLAMA_BASE_URL", os.getenv("OLLAMA_HOST", "http://localhost:11434"))
     base_url = str(base_url).strip().rstrip("/") or "http://localhost:11434"
     if not base_url.startswith(("http://", "https://")):
@@ -254,7 +254,7 @@ def _semantic_settings() -> dict[str, Any]:
 
     ready = bool(server_available and ollama_sdk_available and model_available)
     if ready:
-        message = f"Local Semantica extraction is ready with {model}. No hosted model is used during graph builds."
+        message = f"Local Semantica extraction is ready with {model}; it is available as the automatic fallback when hosted processing is not approved or unavailable."
     elif not server_available:
         message = "Ollama is not responding. Start the local Ollama service to enable semantic extraction."
     elif not ollama_sdk_available:
@@ -262,10 +262,27 @@ def _semantic_settings() -> dict[str, Any]:
     else:
         message = f"Ollama is running, but model {model} is not installed. Pull the model locally before selecting local LLM mode."
 
+    sarvam_api_key = os.getenv("SARVAM_API_KEY") or os.getenv("SARVAM_SUBSCRIPTION_KEY")
+    sarvam_enabled = os.getenv("CANYET_ALLOW_SARVAM_KG", "").strip().casefold() in {"1", "true", "yes", "on"}
+    sarvam_ready = bool(sarvam_api_key and sarvam_enabled)
+
     return {
         "provider": "ollama",
         "base_url": base_url,
         "selected_model": model,
+        "sarvam_api_key_configured": bool(sarvam_api_key),
+        "sarvam_hosted_processing_enabled": sarvam_enabled,
+        "sarvam_ready": sarvam_ready,
+        "sarvam_model": "sarvam-105b",
+        "sarvam_base_url": "https://api.sarvam.ai/v2",
+        "sarvam_message": (
+            "Sarvam knowledge-graph extraction is enabled. Each build still requires reader confirmation."
+            if sarvam_ready else (
+                "SARVAM_API_KEY is configured, but hosted processing is disabled. Enable it explicitly with CANYET_ALLOW_SARVAM_KG=true."
+                if sarvam_api_key else
+                "Sarvam API credentials are not configured. Set SARVAM_API_KEY in the backend environment before enabling hosted processing."
+            )
+        ),
         "ollama_server_available": server_available,
         "ollama_sdk_available": ollama_sdk_available,
         "model_available": model_available,
@@ -282,9 +299,23 @@ def _semantic_settings() -> dict[str, Any]:
 def get_semantic_engine_status() -> dict[str, Any]:
     status = _semantic_settings()
     status["default_mode"] = "auto"
-    status["modes"] = ["auto", "local_llm", "pattern"]
+    status["modes"] = ["auto", "sarvam_llm", "local_llm", "pattern"]
     status["pattern_mode_note"] = "Pattern mode is a deterministic fallback. It does not claim to understand Tamil semantics."
     status["sarvam_api_calls"] = 0
+    status["sarvam_model_role"] = "primary_when_enabled_and_approved"
+    status["local_model_role"] = "automatic_local_fallback"
+    status["routing_policy"] = "sarvam_primary_with_qwen_local_fallback"
+    status["local_fallback_ready"] = bool(status.get("ready"))
+    status["local_fallback_model"] = status.get("selected_model")
+    status["automatic_local_fallback_enabled"] = True
+    status["provider_policy_message"] = (
+        "Sarvam 105B is the primary provider after explicit reader approval; Qwen3 is the automatic local fallback."
+        if status.get("sarvam_ready") and status.get("ready") else (
+            "Sarvam 105B is enabled after explicit reader approval; local Qwen3 fallback is currently unavailable."
+            if status.get("sarvam_ready") else
+            "Sarvam is not enabled for hosted processing. Auto mode uses local Qwen3 when available; pattern mode is the final non-semantic fallback."
+        )
+    )
     return {"success": True, **status}
 
 
@@ -482,9 +513,11 @@ def _run_semantica_extraction(text: str, mode: str, settings: dict[str, Any]) ->
 
     semantic_text, normalization_method = _prepare_semantic_text(text)
     chunks, chunk_method = _semantic_chunks(semantic_text)
-    require_llm = mode == "local_llm"
-    model = str(settings.get("selected_model") or DEFAULT_SEMANTIC_MODEL)
-    base_url = str(settings.get("base_url") or "http://localhost:11434")
+    require_llm = mode in {"local_llm", "sarvam_llm"}
+    provider = "openai" if mode == "sarvam_llm" else "ollama"
+    model = "sarvam-105b" if mode == "sarvam_llm" else str(settings.get("selected_model") or DEFAULT_SEMANTIC_MODEL)
+    base_url = "https://api.sarvam.ai/v2" if mode == "sarvam_llm" else str(settings.get("base_url") or "http://localhost:11434")
+    api_key = (os.getenv("SARVAM_API_KEY") or os.getenv("SARVAM_SUBSCRIPTION_KEY")) if mode == "sarvam_llm" else None
 
     entity_validator = ExtractionValidator(min_confidence=MIN_ENTITY_CONFIDENCE)
     relation_validator = ExtractionValidator(min_confidence=MIN_RELATION_CONFIDENCE)
@@ -498,18 +531,20 @@ def _run_semantica_extraction(text: str, mode: str, settings: dict[str, Any]) ->
         ner = NERExtractor(
             method="llm",
             entity_types=sorted(_ALLOWED_ENTITY_TYPES),
-            provider="ollama",
+            provider=provider,
             llm_model=model,
             base_url=base_url,
+            **({"api_key": api_key} if api_key else {}),
             min_confidence=MIN_ENTITY_CONFIDENCE,
         )
         relation_extractor = RelationExtractor(
             method="llm",
             relation_types=sorted(_ALLOWED_RELATION_TYPES),
             confidence_threshold=0.55,
-            provider="ollama",
+            provider=provider,
             llm_model=model,
             base_url=base_url,
+            **({"api_key": api_key} if api_key else {}),
             validate=False,
         )
         # Stable publication dates are cheap to detect and useful for source chronology.
@@ -528,26 +563,35 @@ def _run_semantica_extraction(text: str, mode: str, settings: dict[str, Any]) ->
     relation_types: dict[str, int] = {}
     entity_seen: set[tuple[str, str]] = set()
     candidate_relations = 0
+    model_calls = 0
     chunk_errors: list[str] = []
 
     for chunk_record in chunks:
         chunk = chunk_record["text"]
         try:
             if require_llm:
+                model_calls += 1
+                if mode == "sarvam_llm":
+                    usage = settings.setdefault("_provider_usage", {})
+                    usage["sarvam_api_calls"] = int(usage.get("sarvam_api_calls", 0)) + 1
                 raw_entities = ner.extract(
                     chunk,
-                    provider="ollama",
+                    provider=provider,
                     llm_model=model,
                     base_url=base_url,
+                    **({"api_key": api_key} if api_key else {}),
                     temperature=0.0,
                     max_tokens=750,
                     num_ctx=4096,
                     max_retries=1,
-                    silent_fail=True,
+                    silent_fail=(mode != "sarvam_llm"),
                 ) or []
             else:
                 raw_entities = ner.extract(chunk) or []
         except TypeError:
+            # Never retry a Sarvam call without its explicit provider configuration.
+            if mode == "sarvam_llm":
+                raise
             # Older Semantica 0.7.0 builds may not accept provider options on extract().
             try:
                 raw_entities = ner.extract(chunk) or []
@@ -595,17 +639,22 @@ def _run_semantica_extraction(text: str, mode: str, settings: dict[str, Any]) ->
             continue
 
         try:
+            model_calls += 1
+            if mode == "sarvam_llm":
+                usage = settings.setdefault("_provider_usage", {})
+                usage["sarvam_api_calls"] = int(usage.get("sarvam_api_calls", 0)) + 1
             raw_relations = relation_extractor.extract(
                 chunk,
                 entities=chunk_entities,
-                provider="ollama",
+                provider=provider,
                 llm_model=model,
                 base_url=base_url,
+                **({"api_key": api_key} if api_key else {}),
                 temperature=0.0,
                 max_tokens=900,
                 num_ctx=4096,
                 max_retries=1,
-                silent_fail=True,
+                silent_fail=(mode != "sarvam_llm"),
             ) or []
         except Exception as exc:
             raw_relations = []
@@ -678,9 +727,10 @@ def _run_semantica_extraction(text: str, mode: str, settings: dict[str, Any]) ->
         "relation_evidence": relation_evidence,
         "metadata": built.get("metadata", {}) if isinstance(built, dict) else {},
         "diagnostics": {
-            "engine": "semantica_local_llm" if require_llm else "semantica_pattern_fallback",
-            "provider": "ollama" if require_llm else None,
+            "engine": "semantica_sarvam_llm" if mode == "sarvam_llm" else ("semantica_local_llm" if require_llm else "semantica_pattern_fallback"),
+            "provider": "sarvam" if mode == "sarvam_llm" else ("ollama" if require_llm else None),
             "model": model if require_llm else None,
+            "model_calls": model_calls,
             "chunk_count": len(chunks),
             "chunking_method": chunk_method,
             "normalization_method": normalization_method,
@@ -736,27 +786,47 @@ def _collect_sources(
     return sources[:max_sources]
 
 
+def _resolve_extraction_mode(
+    requested_mode: str,
+    runtime: dict[str, Any],
+    allow_hosted_processing: bool,
+) -> str:
+    """Resolve auto mode without ever initiating hosted processing without consent."""
+    if requested_mode == "auto":
+        if runtime.get("sarvam_ready") and allow_hosted_processing:
+            return "sarvam_llm"
+        if runtime.get("ready"):
+            return "local_llm"
+        return "pattern"
+    return requested_mode
+
+
 def build_book_graph(
     book_id: str,
     max_sources: int = MAX_GRAPH_SOURCES,
     include_notes: bool = True,
     include_bookmarks: bool = True,
     extraction_mode: str = "auto",
+    allow_hosted_processing: bool = False,
+    allow_local_fallback: bool = True,
 ) -> dict[str, Any]:
     initialize_graph_tables()
     book = get_book(book_id)
     if not book:
         raise ValueError("Book not found.")
-    if extraction_mode not in {"auto", "local_llm", "pattern"}:
-        raise ValueError("extraction_mode must be auto, local_llm or pattern.")
+    if extraction_mode not in {"auto", "local_llm", "pattern", "sarvam_llm"}:
+        raise ValueError("extraction_mode must be sarvam_llm, local_llm, auto or pattern.")
 
     runtime = _semantic_settings()
+    runtime["_provider_usage"] = {"sarvam_api_calls": 0}
     if extraction_mode == "local_llm" and not runtime["ready"]:
         raise SemanticEngineUnavailable(runtime["message"])
-    if extraction_mode == "auto":
-        mode_used = "local_llm" if runtime["ready"] else "pattern"
-    else:
-        mode_used = extraction_mode
+    if extraction_mode == "sarvam_llm":
+        if not allow_hosted_processing:
+            raise SemanticEngineUnavailable("Hosted processing was not explicitly approved in this request.")
+        if not runtime["sarvam_ready"]:
+            raise SemanticEngineUnavailable(runtime["sarvam_message"])
+    mode_used = _resolve_extraction_mode(extraction_mode, runtime, allow_hosted_processing)
 
     with _connect() as conn:
         sources = _collect_sources(conn, book_id, max_sources, include_notes, include_bookmarks)
@@ -773,7 +843,7 @@ def build_book_graph(
     edges: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     if mode_used == "pattern" and extraction_mode == "auto":
-        warnings.append(f"Local semantic model unavailable: {runtime['message']} Pattern mode was used; no semantic relationships were inferred.")
+        warnings.append(f"Neither approved Sarvam nor the local semantic model was available: {runtime['message']} Pattern mode was used; no semantic relationships were inferred.")
 
     processed_sources = 0
     extracted_entities_count = 0
@@ -785,6 +855,11 @@ def build_book_graph(
     relation_type_counts: dict[str, int] = {}
     rejected_totals: dict[str, int] = {}
     relation_candidates = 0
+    hosted_model_api_calls = 0
+    sarvam_sources_attempted = 0
+    local_fallback_sources = 0
+    provider_used_counts = {"sarvam": 0, "ollama": 0, "pattern": 0}
+    provider_models: set[str] = set()
 
     for source in sources:
         raw_text = source["text"].strip()
@@ -808,14 +883,58 @@ def build_book_graph(
             "verification_status": "source_grounded",
         }
 
+        source_mode_used = mode_used
+        sarvam_diagnostics: dict[str, Any] | None = None
         try:
-            graph = _run_semantica_extraction(raw_text, mode_used, runtime)
+            if source_mode_used == "sarvam_llm":
+                sarvam_sources_attempted += 1
+            graph = _run_semantica_extraction(raw_text, source_mode_used, runtime)
+            first_diag = graph.get("diagnostics", {}) or {}
+            if source_mode_used == "sarvam_llm":
+                sarvam_diagnostics = first_diag
+                # Semantica can report per-chunk provider errors without raising. Retry
+                # the complete source locally rather than mixing partial provider outputs.
+                if first_diag.get("chunk_errors") and allow_local_fallback and runtime.get("ready"):
+                    warnings.append(
+                        f"{source['source_type']} {source['source_id']}: Sarvam reported extraction errors; retried this source with local {runtime.get('selected_model')} fallback."
+                    )
+                    try:
+                        graph = _run_semantica_extraction(raw_text, "local_llm", runtime)
+                    except Exception as fallback_exc:
+                        warnings.append(
+                            f"{source['source_type']} {source['source_id']}: local fallback also failed ({type(fallback_exc).__name__})."
+                        )
+                        processed_sources += 1
+                        continue
+                    source_mode_used = "local_llm"
+                    local_fallback_sources += 1
         except Exception as exc:
-            warnings.append(f"{source['source_type']} {source['source_id']}: Semantica extraction failed ({type(exc).__name__}).")
-            processed_sources += 1
-            continue
+            if source_mode_used == "sarvam_llm" and allow_local_fallback and runtime.get("ready"):
+                warnings.append(
+                    f"{source['source_type']} {source['source_id']}: Sarvam extraction failed ({type(exc).__name__}); retrying with local {runtime.get('selected_model')} fallback."
+                )
+                try:
+                    graph = _run_semantica_extraction(raw_text, "local_llm", runtime)
+                    source_mode_used = "local_llm"
+                    local_fallback_sources += 1
+                except Exception as fallback_exc:
+                    warnings.append(
+                        f"{source['source_type']} {source['source_id']}: local fallback also failed ({type(fallback_exc).__name__})."
+                    )
+                    processed_sources += 1
+                    continue
+            else:
+                warnings.append(f"{source['source_type']} {source['source_id']}: Semantica extraction failed ({type(exc).__name__}).")
+                processed_sources += 1
+                continue
 
-        diag = graph.get("diagnostics", {})
+        diag = graph.get("diagnostics", {}) or {}
+        actual_provider = "sarvam" if source_mode_used == "sarvam_llm" else ("ollama" if source_mode_used == "local_llm" else "pattern")
+        provider_used_counts[actual_provider] += 1
+        if source_mode_used == "sarvam_llm":
+            provider_models.add("sarvam-105b")
+        elif source_mode_used == "local_llm":
+            provider_models.add(str(runtime.get("selected_model") or DEFAULT_SEMANTIC_MODEL))
         semantic_chunk_count += int(diag.get("chunk_count", 0))
         chunk_method = str(diag.get("chunking_method", "unknown"))
         chunking_methods[chunk_method] = chunking_methods.get(chunk_method, 0) + 1
@@ -852,7 +971,12 @@ def build_book_graph(
                 "label": label, "source_type": "semantica", "source_id": None,
                 "extraction_method": extraction_method, "confidence": confidence,
                 "verification_status": "suggested",
-                "metadata": {"entity_type": entity_type, "semantica_metadata": metadata},
+                "metadata": {
+                    "entity_type": entity_type,
+                    "semantica_metadata": metadata,
+                    "provider": "sarvam" if source_mode_used == "sarvam_llm" else ("ollama" if source_mode_used == "local_llm" else "pattern"),
+                    "semantic_model": "sarvam-105b" if source_mode_used == "sarvam_llm" else (runtime.get("selected_model") if source_mode_used == "local_llm" else None),
+                },
             }
             mention_id = _stable_id("edge", f"{book_id}:{source_node_id}:{concept_id}:MENTIONS:{source['source_type']}:{source['source_id']}")
             edges[mention_id] = {
@@ -862,7 +986,12 @@ def build_book_graph(
                 "page_number": source["page_number"], "evidence_text": evidence,
                 "extraction_method": extraction_method, "confidence": confidence,
                 "verification_status": "source_grounded",
-                "metadata": {"entity_type": entity_type, "literal_span_verified": True},
+                "metadata": {
+                    "entity_type": entity_type,
+                    "literal_span_verified": True,
+                    "provider": "sarvam" if source_mode_used == "sarvam_llm" else ("ollama" if source_mode_used == "local_llm" else "pattern"),
+                    "semantic_model": "sarvam-105b" if source_mode_used == "sarvam_llm" else (runtime.get("selected_model") if source_mode_used == "local_llm" else None),
+                },
             }
             extracted_entities_count += 1
 
@@ -881,7 +1010,7 @@ def build_book_graph(
             confidence = float(relation.get("confidence") or 0.0)
             metadata = relation.get("metadata") or {}
             extraction_method = str(metadata.get("extraction_method", "unknown"))
-            if not _is_valid_relationship(relation_type, confidence, extraction_method, require_llm=(mode_used == "local_llm")):
+            if not _is_valid_relationship(relation_type, confidence, extraction_method, require_llm=(source_mode_used in {"local_llm", "sarvam_llm"})):
                 continue
             evidence_map = graph.get("relation_evidence", {})
             evidence = evidence_map.get((_normalise(source_label), relation_type, _normalise(target_label)))
@@ -895,7 +1024,14 @@ def build_book_graph(
                 "page_number": source["page_number"], "evidence_text": evidence,
                 "extraction_method": extraction_method, "confidence": confidence,
                 "verification_status": "suggested",
-                "metadata": {**metadata, "evidence_anchor_verified": True, "subject_text": source_label, "object_text": target_label, "semantic_model": runtime.get("selected_model") if mode_used == "local_llm" else None},
+                "metadata": {
+                    **metadata,
+                    "evidence_anchor_verified": True,
+                    "subject_text": source_label,
+                    "object_text": target_label,
+                    "provider": "sarvam" if source_mode_used == "sarvam_llm" else "ollama",
+                    "semantic_model": "sarvam-105b" if source_mode_used == "sarvam_llm" else runtime.get("selected_model"),
+                },
             }
             extracted_relationships_count += 1
 
@@ -925,6 +1061,7 @@ def build_book_graph(
         conn.commit()
 
     current = get_graph(book_id)
+    hosted_model_api_calls = int((runtime.get("_provider_usage") or {}).get("sarvam_api_calls", 0))
     return {
         "success": True,
         "book_id": book_id,
@@ -938,18 +1075,29 @@ def build_book_graph(
         "edges_saved": len(current["edges"]),
         "warnings": warnings[:30],
         "extraction_mode_requested": extraction_mode,
-        "extraction_engine": "Semantica local Ollama NER + relation extraction" if mode_used == "local_llm" else "Semantica pattern-only fallback",
-        "semantic_model": runtime.get("selected_model") if mode_used == "local_llm" else None,
-        "provider": "ollama" if mode_used == "local_llm" else None,
+        "extraction_engine": (
+            "Semantica provider routing: Sarvam primary with local Ollama fallback"
+            if provider_used_counts["sarvam"] and provider_used_counts["ollama"]
+            else ("Semantica NER + relation extraction via Sarvam 105B" if provider_used_counts["sarvam"]
+            else ("Semantica local Ollama NER + relation extraction" if provider_used_counts["ollama"] else "Semantica pattern-only fallback"))
+        ),
+        "semantic_model": next(iter(provider_models)) if len(provider_models) == 1 else ("mixed" if provider_models else None),
+        "provider": (next((key for key, count in provider_used_counts.items() if count), None)
+                    if sum(1 for count in provider_used_counts.values() if count) == 1
+                    else ("mixed" if any(provider_used_counts.values()) else None)),
+        "provider_used_counts": provider_used_counts,
+        "sarvam_sources_attempted": sarvam_sources_attempted,
+        "local_fallback_sources": local_fallback_sources,
+        "provider_routing_policy": "Sarvam 105B primary only after explicit approval; retry the complete source with local Qwen when Sarvam reports chunk errors or raises, provided local fallback is ready and enabled.",
         "semantic_chunks_processed": semantic_chunk_count,
         "chunking_methods": chunking_methods,
         "normalization_methods": normalization_methods,
         "entity_type_counts": entity_type_counts,
         "relation_type_counts": relation_type_counts,
         "rejected_relation_counts": rejected_totals,
-        "relationship_policy": "Only local-LLM relations with an allowed predicate, confidence >= 0.75 and a literal source segment containing both endpoints are proposed. Pattern/co-occurrence/adjacency fallbacks are never persisted as semantic facts.",
-        "sarvam_api_calls": 0,
-        "hosted_model_api_calls": 0,
+        "relationship_policy": "Only provider-generated relations (explicitly approved Sarvam or local Ollama fallback) with an allowed predicate, confidence >= 0.75 and a literal source segment containing both endpoints are proposed. Pattern/co-occurrence/adjacency fallbacks are never persisted as semantic facts.",
+        "sarvam_api_calls": hosted_model_api_calls,
+        "hosted_model_api_calls": hosted_model_api_calls,
     }
 
 

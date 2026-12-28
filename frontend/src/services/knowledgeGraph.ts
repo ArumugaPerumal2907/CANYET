@@ -2,7 +2,7 @@ const API_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
 
-export type SemanticExtractionMode = "auto" | "local_llm" | "pattern";
+export type SemanticExtractionMode = "sarvam_llm" | "auto" | "local_llm" | "pattern";
 
 export interface SemanticEngineStatus {
   success: boolean;
@@ -23,6 +23,16 @@ export interface SemanticEngineStatus {
   modes: SemanticExtractionMode[];
   pattern_mode_note: string;
   sarvam_api_calls: number;
+  sarvam_api_key_configured: boolean;
+  sarvam_hosted_processing_enabled: boolean;
+  sarvam_ready: boolean;
+  sarvam_model: string;
+  sarvam_message: string;
+  routing_policy: string;
+  local_fallback_ready: boolean;
+  local_fallback_model: string;
+  automatic_local_fallback_enabled: boolean;
+  provider_policy_message: string;
 }
 
 export interface KnowledgeNode {
@@ -98,6 +108,10 @@ export interface KnowledgeGraphBuildResult {
   relationship_policy: string;
   sarvam_api_calls: number;
   hosted_model_api_calls: number;
+  provider_used_counts: Record<string, number>;
+  sarvam_sources_attempted: number;
+  local_fallback_sources: number;
+  provider_routing_policy: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -126,6 +140,8 @@ export function fetchKnowledgeGraph(bookId?: string): Promise<KnowledgeGraph> {
 export function buildKnowledgeGraph(
   bookId: string,
   extractionMode: SemanticExtractionMode = "auto",
+  allowHostedProcessing = false,
+  allowLocalFallback = true,
 ): Promise<KnowledgeGraphBuildResult> {
   return request<KnowledgeGraphBuildResult>(`/api/knowledge-graph/${encodeURIComponent(bookId)}/build`, {
     method: "POST",
@@ -135,6 +151,8 @@ export function buildKnowledgeGraph(
       include_notes: true,
       include_bookmarks: true,
       extraction_mode: extractionMode,
+      allow_hosted_processing: allowHostedProcessing,
+      allow_local_fallback: allowLocalFallback,
     }),
   });
 }
