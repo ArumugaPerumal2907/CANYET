@@ -1,18 +1,19 @@
-from typing import Literal
-
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.cross_book_graph import get_cross_book_index, rebuild_cross_book_index
-
 from app.services.knowledge_graph import (
-    SemanticEngineUnavailable,
-    build_book_graph,
     confirm_relationship,
     delete_relationship,
     get_graph,
-    get_semantic_engine_status,
     initialize_graph_tables,
+)
+from app.services.sarvam_graph import (
+    DEFAULT_MAX_SOURCES,
+    MAX_ALLOWED_SOURCES,
+    SarvamGraphError,
+    build_sarvam_book_graph,
+    get_sarvam_graph_status,
 )
 
 router = APIRouter(prefix="/api/knowledge-graph", tags=["Knowledge Graph"])
@@ -20,12 +21,12 @@ initialize_graph_tables()
 
 
 class GraphBuildRequest(BaseModel):
-    max_sources: int = Field(default=200, ge=1, le=500)
+    # One Sarvam request per eligible source passage, up to this explicit cap.
+    max_sources: int = Field(default=DEFAULT_MAX_SOURCES, ge=1, le=MAX_ALLOWED_SOURCES)
     include_notes: bool = True
     include_bookmarks: bool = True
-    extraction_mode: Literal["auto", "local_llm", "pattern", "sarvam_llm"] = "auto"
-    allow_hosted_processing: bool = False
-    allow_local_fallback: bool = True
+    # Browser confirmation is mirrored by a server-side paid-operation guard.
+    confirm_sarvam_processing: bool = False
 
 
 @router.get("")
@@ -33,13 +34,13 @@ def graph_all():
     return {"success": True, **get_graph()}
 
 
-# This static route must be registered before /{book_id}.
+# Keep this endpoint path for frontend compatibility; it now reports Sarvam only.
 @router.get("/semantic-status")
 def semantic_status():
-    return get_semantic_engine_status()
+    return get_sarvam_graph_status()
 
 
-# Cross-book routes are static and must be registered before /{book_id}.
+# Static cross-book routes must be registered before /{book_id}.
 @router.get("/cross-book")
 def cross_book_index():
     return get_cross_book_index()
@@ -56,7 +57,6 @@ def rebuild_cross_book_index_route():
         )
 
 
-# This static route must be registered before /{book_id}.
 @router.get("/{book_id}")
 def graph_for_book(book_id: str):
     return {"success": True, **get_graph(book_id)}
@@ -64,20 +64,22 @@ def graph_for_book(book_id: str):
 
 @router.post("/{book_id}/build")
 def build_graph(book_id: str, request: GraphBuildRequest):
+    if not request.confirm_sarvam_processing:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit Sarvam processing confirmation is required.",
+        )
     try:
-        return build_book_graph(
+        return build_sarvam_book_graph(
             book_id=book_id,
             max_sources=request.max_sources,
             include_notes=request.include_notes,
             include_bookmarks=request.include_bookmarks,
-            extraction_mode=request.extraction_mode,
-            allow_hosted_processing=request.allow_hosted_processing,
-            allow_local_fallback=request.allow_local_fallback,
         )
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
-    except SemanticEngineUnavailable as error:
-        raise HTTPException(status_code=503, detail=str(error))
+    except SarvamGraphError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error))
     except Exception as error:
         raise HTTPException(
             status_code=500,

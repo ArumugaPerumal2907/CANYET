@@ -1,19 +1,16 @@
-﻿import io
+import io
 import json
-import os
 import sqlite3
 import time
 from pathlib import Path
 from datetime import datetime, timezone
 
 import pymupdf
-from dotenv import load_dotenv
+from app.services.sarvam import get_backend_setting, get_sarvam_api_key
 from sarvamai import SarvamAI
 
 from app.services.library import DB_PATH, BOOKS_DIR, get_book
 
-ROOT = Path(__file__).resolve().parents[2]
-load_dotenv(ROOT / ".env", override=True)
 
 BATCH_SIZE = 20
 PRICE_PER_PAGE_INR = 0.50
@@ -98,7 +95,7 @@ def preview_ocr(book_id: str):
 
 
 def submit_ocr_batch(book_id: str, start_page: int, end_page: int):
-    if os.getenv("CANYET_ENABLE_PAID_OCR", "false").lower() != "true":
+    if get_backend_setting("CANYET_ENABLE_PAID_OCR", "false").casefold() != "true":
         raise PermissionError(
             "Paid OCR is disabled. Set CANYET_ENABLE_PAID_OCR=true "
             "only when you explicitly decide to submit a paid job."
@@ -115,9 +112,7 @@ def submit_ocr_batch(book_id: str, start_page: int, end_page: int):
     if not pdf_path.exists():
         raise FileNotFoundError("Original PDF is missing.")
 
-    api_key = os.getenv("SARVAM_API_KEY")
-    if not api_key:
-        raise RuntimeError("SARVAM_API_KEY is not configured.")
+    api_key = get_sarvam_api_key()
 
     source = pymupdf.open(pdf_path)
     if end_page > source.page_count:
@@ -174,9 +169,7 @@ def get_ocr_job(job_id: str):
     if not row:
         raise ValueError("OCR job not found.")
 
-    api_key = os.getenv("SARVAM_API_KEY")
-    if not api_key:
-        raise RuntimeError("SARVAM_API_KEY is not configured.")
+    api_key = get_sarvam_api_key()
 
     client = SarvamAI(api_subscription_key=api_key)
     status = client.doc_ai.get_status(job_id=job_id)
@@ -208,9 +201,7 @@ def import_ocr_results(job_id: str):
     if not job:
         raise ValueError("OCR job not found in CANYET.")
 
-    api_key = os.getenv("SARVAM_API_KEY")
-    if not api_key:
-        raise RuntimeError("SARVAM_API_KEY is not configured.")
+    api_key = get_sarvam_api_key()
 
     client = SarvamAI(api_subscription_key=api_key)
 

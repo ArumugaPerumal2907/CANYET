@@ -2,37 +2,15 @@ const API_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
 
-export type SemanticExtractionMode = "sarvam_llm" | "auto" | "local_llm" | "pattern";
-
-export interface SemanticEngineStatus {
+export interface SarvamProviderStatus {
   success: boolean;
-  provider: string;
-  base_url: string;
+  provider: "sarvam" | string;
   selected_model: string;
-  ollama_server_available: boolean;
-  ollama_sdk_available: boolean;
-  model_available: boolean;
-  available_models: string[];
+  endpoint: string;
+  configured: boolean;
   ready: boolean;
   message: string;
-  server_error?: string | null;
-  semantica_version: string;
-  recommended_python_package: string;
-  recommended_model_command: string;
-  default_mode: SemanticExtractionMode;
-  modes: SemanticExtractionMode[];
-  pattern_mode_note: string;
   sarvam_api_calls: number;
-  sarvam_api_key_configured: boolean;
-  sarvam_hosted_processing_enabled: boolean;
-  sarvam_ready: boolean;
-  sarvam_model: string;
-  sarvam_message: string;
-  routing_policy: string;
-  local_fallback_ready: boolean;
-  local_fallback_model: string;
-  automatic_local_fallback_enabled: boolean;
-  provider_policy_message: string;
 }
 
 export interface KnowledgeNode {
@@ -95,23 +73,22 @@ export interface KnowledgeGraphBuildResult {
   nodes_saved: number;
   edges_saved: number;
   warnings: string[];
-  extraction_mode_requested: SemanticExtractionMode;
   extraction_engine: string;
-  semantic_model: string | null;
-  provider: string | null;
+  semantic_model: string;
+  provider: string;
   semantic_chunks_processed: number;
-  chunking_methods: Record<string, number>;
-  normalization_methods: Record<string, number>;
   entity_type_counts: Record<string, number>;
   relation_type_counts: Record<string, number>;
   rejected_relation_counts: Record<string, number>;
   relationship_policy: string;
   sarvam_api_calls: number;
   hosted_model_api_calls: number;
-  provider_used_counts: Record<string, number>;
-  sarvam_sources_attempted: number;
-  local_fallback_sources: number;
-  provider_routing_policy: string;
+  usage: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+  };
+  max_sources_applied: number;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -123,13 +100,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.detail || `Knowledge Graph API error (${response.status})`);
+    const detail = typeof payload.detail === "string"
+      ? payload.detail
+      : `Knowledge Graph API error (${response.status})`;
+    throw new Error(detail);
   }
   return payload as T;
 }
 
-export function fetchSemanticEngineStatus(): Promise<SemanticEngineStatus> {
-  return request<SemanticEngineStatus>("/api/knowledge-graph/semantic-status");
+export function fetchSarvamProviderStatus(): Promise<SarvamProviderStatus> {
+  return request<SarvamProviderStatus>("/api/knowledge-graph/semantic-status");
 }
 
 export function fetchKnowledgeGraph(bookId?: string): Promise<KnowledgeGraph> {
@@ -139,20 +119,17 @@ export function fetchKnowledgeGraph(bookId?: string): Promise<KnowledgeGraph> {
 
 export function buildKnowledgeGraph(
   bookId: string,
-  extractionMode: SemanticExtractionMode = "auto",
-  allowHostedProcessing = false,
-  allowLocalFallback = true,
+  maxSources = 1,
+  confirmed = false,
 ): Promise<KnowledgeGraphBuildResult> {
   return request<KnowledgeGraphBuildResult>(`/api/knowledge-graph/${encodeURIComponent(bookId)}/build`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      max_sources: 200,
+      max_sources: maxSources,
+      confirm_sarvam_processing: confirmed,
       include_notes: true,
       include_bookmarks: true,
-      extraction_mode: extractionMode,
-      allow_hosted_processing: allowHostedProcessing,
-      allow_local_fallback: allowLocalFallback,
     }),
   });
 }

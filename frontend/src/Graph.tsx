@@ -16,6 +16,7 @@ import {
   type Node,
   type NodeChangeset,
   type NodeProps,
+  type Viewport,
 } from "@xyflow/react";
 import "@xyflow/react/style.css";
 import {
@@ -33,12 +34,11 @@ import { askMentor, type MentorMessage } from "./services/mentor";
 import {
   buildKnowledgeGraph,
   confirmKnowledgeRelationship,
-  fetchSemanticEngineStatus,
+  fetchSarvamProviderStatus,
   removeKnowledgeRelationship,
   type KnowledgeEdge,
   type KnowledgeNode,
-  type SemanticEngineStatus,
-  type SemanticExtractionMode,
+  type SarvamProviderStatus,
 } from "./services/knowledgeGraph";
 import {
   createBoardCard,
@@ -261,6 +261,27 @@ function nodeAccent(color: string): string {
   return colors[color] || "#81947a";
 }
 
+function readWorkspaceViewport(key: string): Viewport | undefined {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return undefined;
+    const value = JSON.parse(raw) as Partial<Viewport>;
+    if (!Number.isFinite(value.x) || !Number.isFinite(value.y) || !Number.isFinite(value.zoom)) return undefined;
+    if ((value.zoom as number) < 0.12 || (value.zoom as number) > 1.8) return undefined;
+    return { x: value.x as number, y: value.y as number, zoom: value.zoom as number };
+  } catch {
+    return undefined;
+  }
+}
+
+function saveWorkspaceViewport(key: string, viewport: Viewport): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(viewport));
+  } catch {
+    // The canvas remains usable when browser storage is unavailable.
+  }
+}
+
 const nodeTypes = { canyet: KnowledgeCardNode };
 
 function Canvas({
@@ -272,6 +293,7 @@ function Canvas({
   onPaneClick,
   onNodeDragStop,
   mode,
+  viewportKey,
 }: {
   nodes: BoardFlowNode[];
   edges: BoardFlowEdge[];
@@ -281,11 +303,15 @@ function Canvas({
   onPaneClick: () => void;
   onNodeDragStop: (event: unknown, node: BoardFlowNode) => void;
   mode: CanvasMode;
+  viewportKey: string;
 }) {
+  const initialViewport = readWorkspaceViewport(viewportKey);
   return (
-    <ReactFlowProvider>
+    <ReactFlowProvider key={viewportKey}>
       <div className="kb-flow-viewport">
         <ReactFlow<BoardFlowNode, BoardFlowEdge>
+          key={viewportKey}
+          defaultViewport={initialViewport}
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
@@ -294,8 +320,13 @@ function Canvas({
           onNodeClick={onNodeClick}
           onPaneClick={onPaneClick}
           onNodeDragStop={onNodeDragStop}
-          fitView
+          fitView={!initialViewport}
           fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
+          onMoveEnd={(_event, viewport) => saveWorkspaceViewport(viewportKey, viewport)}
+          zoomOnScroll
+          zoomOnPinch
+          zoomOnDoubleClick={false}
+          preventScrolling
           minZoom={0.12}
           maxZoom={1.8}
           nodesConnectable={false}
@@ -348,10 +379,8 @@ export default function Graph({ uploads, loading }: Data) {
   const [mentorBusy, setMentorBusy] = useState(false);
   const [mentorError, setMentorError] = useState("");
   const [mentorModel, setMentorModel] = useState("");
-  const [semanticStatus, setSemanticStatus] = useState<SemanticEngineStatus | null>(null);
-  const [semanticStatusError, setSemanticStatusError] = useState("");
-  const [extractionMode, setExtractionMode] = useState<SemanticExtractionMode>("auto");
-
+  const [providerStatus, setProviderStatus] = useState<SarvamProviderStatus | null>(null);
+  const [providerStatusError, setProviderStatusError] = useState("");
   const load = useCallback(async () => {
     setError("");
     try {
@@ -368,9 +397,9 @@ export default function Graph({ uploads, loading }: Data) {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     let active = true;
-    fetchSemanticEngineStatus()
-      .then((result) => { if (active) { setSemanticStatus(result); setSemanticStatusError(""); } })
-      .catch((caught) => { if (active) setSemanticStatusError((caught as Error).message); });
+    fetchSarvamProviderStatus()
+      .then((result) => { if (active) { setProviderStatus(result); setProviderStatusError(""); } })
+      .catch((caught) => { if (active) setProviderStatusError((caught as Error).message); });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -495,46 +524,33 @@ export default function Graph({ uploads, loading }: Data) {
       setStatus("Upload a PDF first. Discovery results are catalogue metadata and are not automatically imported as readable files.");
       return;
     }
-    let allowHostedProcessing = false;
-    if (extractionMode === "sarvam_llm") {
-      if (!semanticStatus?.sarvam_ready) {
-        setError(semanticStatus?.sarvam_message || "Sarvam hosted extraction is not enabled. Configure the backend key and explicit hosted-processing switch.");
-        return;
-      }
-      allowHostedProcessing = window.confirm(
-        "CANYET will send the source text from the selected document(s) to Sarvam 105B. This uses your Sarvam API credits and may incur charges. If Sarvam extraction fails, CANYET will retry locally with Qwen3 when available. Continue?"
-      );
-      if (!allowHostedProcessing) return;
-    } else if (extractionMode === "auto" && semanticStatus?.sarvam_ready) {
-      allowHostedProcessing = window.confirm(
-        "Recommended routing will use Sarvam 105B first and Qwen3 locally if Sarvam fails. Source text will be sent to Sarvam and this may consume API credits. Choose OK to approve hosted processing. Choose Cancel to avoid hosted processing; auto will use local Qwen3 when ready, otherwise pattern-only fallback."
-      );
-    }    if (extractionMode === "local_llm" && !semanticStatus?.ready) {
-      setError("The required local Semantica model is not ready. Check the semantic engine status before building.");
+    if (!providerStatus?.configured) {
+      setError(providerStatus?.message || "Sarvam is not configured. Check SARVAM_API_KEY in backend/.env or the backend environment.");
       return;
     }
+
+    const maxSourcesPerBook = 1;
+    const maximumRequests = targets.length * maxSourcesPerBook;
+    const approved = window.confirm(
+      `Sarvam 105B will analyse up to ${maxSourcesPerBook} source passages per document. ` +
+      `For ${targets.length} selected document(s), this may make up to ${maximumRequests} API requests and consume your Sarvam credits. ` +
+      "Page text, saved reader notes and bookmarked excerpts may be sent to Sarvam as separate text requests; the PDF file itself is not uploaded by this graph operation. Continue?"
+    );
+    if (!approved) return;
+
     setBusy(true); setError(""); setStatus("");
     try {
       const results = [] as Awaited<ReturnType<typeof buildKnowledgeGraph>>[];
       for (const book of targets) {
-        setStatus(`Analysing available text in ${book.title} with ${extractionMode} extraction…`);
-        results.push(await buildKnowledgeGraph(book.id, extractionMode, allowHostedProcessing, true));
+        setStatus(`Analysing available text in ${book.title} with Sarvam 105B…`);
+        results.push(await buildKnowledgeGraph(book.id, maxSourcesPerBook, true));
       }
       await load();
       const entities = results.reduce((sum, result) => sum + Number(result.entities_extracted || 0), 0);
       const relationships = results.reduce((sum, result) => sum + Number(result.relationships_extracted || 0), 0);
-      const chunks = results.reduce((sum, result) => sum + Number(result.semantic_chunks_processed || 0), 0);
-      const warnings = results.reduce((sum, result) => sum + (result.warnings?.length || 0), 0);
-      const sarvamSources = results.reduce((sum, result) => sum + Number(result.provider_used_counts?.sarvam || 0), 0);
-      const qwenSources = results.reduce((sum, result) => sum + Number(result.provider_used_counts?.ollama || 0), 0);
-      const patternSources = results.reduce((sum, result) => sum + Number(result.provider_used_counts?.pattern || 0), 0);
-      const fallbacks = results.reduce((sum, result) => sum + Number(result.local_fallback_sources || 0), 0);
-      const providerSummary = [
-        sarvamSources ? `Sarvam ${sarvamSources} source(s)` : "",
-        qwenSources ? `Qwen ${qwenSources} source(s)` : "",
-        patternSources ? `pattern ${patternSources} source(s)` : "",
-      ].filter(Boolean).join(" / ") || "no provider completed extraction";
-      setStatus(`${results.length} document(s) processed · ${entities} extracted entities · ${relationships} accepted relationships · ${chunks} chunks · ${warnings} warning(s) · ${providerSummary} · ${fallbacks} local fallback(s).`);
+      const calls = results.reduce((sum, result) => sum + Number(result.sarvam_api_calls || 0), 0);
+      const tokens = results.reduce((sum, result) => sum + Number(result.usage?.total_tokens || 0), 0);
+      setStatus(`${results.length} document(s) processed · ${entities} source-grounded entities · ${relationships} proposed relationships · ${calls} Sarvam requests · ${tokens} tokens. Review all suggested relationships before treating them as confirmed.`);
     } catch (caught) { setError((caught as Error).message); }
     finally { setBusy(false); }
   };
@@ -656,7 +672,7 @@ export default function Graph({ uploads, loading }: Data) {
           <p className="kb-intro">Explore evidence in graph mode. Arrange your own questions, notes and insights on the blackboard.</p>
         </div>
         <div className="kb-header-actions">
-          <button type="button" onClick={() => { void load(); void fetchSemanticEngineStatus().then(setSemanticStatus).catch((caught) => setSemanticStatusError((caught as Error).message)); }} disabled={busy}>Refresh</button>
+          <button type="button" onClick={() => { void load(); void fetchSarvamProviderStatus().then(setProviderStatus).catch((caught) => setProviderStatusError((caught as Error).message)); }} disabled={busy}>Refresh</button>
           <button type="button" onClick={() => setShowComposer((value) => !value)}>+ Add card</button>
           <button type="button" className="kb-primary" onClick={() => void handleBuild()} disabled={busy || loading || !uploads.length}>{busy ? "Analysing…" : "Build from reading"}</button>
           <button type="button" onClick={() => void handleCrossBookResolution()} disabled={busy || loading || uploads.length < 2 || bookFilter !== "all"} title="Exact normalized labels and matching entity types only; suggestions require review.">Find cross-book matches</button>
@@ -670,9 +686,7 @@ export default function Graph({ uploads, loading }: Data) {
           <span><strong>{semanticEdgeCount + (board?.board_links.length ?? 0)}</strong> semantic / personal links</span>
           <span><strong>{board?.stats.source_mentions ?? 0}</strong> source mentions</span>
         </div>
-        <div className={`kb-engine-state ${semanticStatus?.ready || semanticStatus?.sarvam_ready ? "ready" : "warning"}`} title={semanticStatus?.message || semanticStatusError}>
-          <i />{semanticStatus?.sarvam_ready ? `Sarvam primary · Qwen ${semanticStatus.ready ? "fallback ready" : "fallback unavailable"}` : semanticStatus?.ready ? `${semanticStatus.selected_model} fallback ready` : semanticStatusError ? "Semantic engine unavailable" : "Checking semantic engine"}
-        </div>
+        <div className={`kb-engine-state ${providerStatus?.configured ? "ready" : "warning"}`} title={providerStatus?.message || providerStatusError}><i />{providerStatus?.configured ? "Sarvam 105B configured" : providerStatusError ? "Sarvam provider unavailable" : "Checking Sarvam provider"}</div>
       </div>
 
       {error && <p className="kb-error" role="alert">{error}</p>}
@@ -705,14 +719,7 @@ export default function Graph({ uploads, loading }: Data) {
                 {uploads.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
               </select>
             </label>
-            <label className="kb-extraction">Extraction
-              <select value={extractionMode} onChange={(event) => setExtractionMode(event.target.value as SemanticExtractionMode)}>
-                <option value="sarvam_llm">Sarvam 105B - hosted (approval required)</option>
-                <option value="local_llm">Require local model</option>
-                <option value="auto">Recommended · Sarvam primary + Qwen fallback</option>
-                <option value="pattern">Pattern only</option>
-              </select>
-            </label>
+            <div className="kb-extraction"><span>AI provider</span><strong>Sarvam 105B · hosted inference</strong></div>
             <button type="button" className={connectMode ? "active" : ""} onClick={() => { setConnectMode((value) => !value); setConnectFrom(""); }} disabled={nodes.length < 2}>{connectMode ? "Cancel connection" : "Connect two items"}</button>
             <button type="button" onClick={() => setInspectorOpen((value) => !value)}>{inspectorOpen ? "Hide details" : "Show details"}</button>
           </div>
@@ -733,6 +740,7 @@ export default function Graph({ uploads, loading }: Data) {
               onPaneClick={() => { if (!connectMode) { setSelectedRef(""); setInspectorOpen(false); } }}
               onNodeDragStop={(event, node) => void onNodeDragStop(event, node)}
               mode={mode}
+              viewportKey={`canyet:knowledge-workspace:${mode}:${bookFilter}`}
             />
             {nodes.length === 0 && (
               <div className="kb-empty-overlay">
@@ -774,7 +782,7 @@ export default function Graph({ uploads, loading }: Data) {
                 {selectedGraphEdges.filter((edge) => edge.relationship_type !== "CONTAINS").map((edge) => {
                   const otherId = edge.source_node_id === selectedSourceNode?.node_id ? edge.target_node_id : edge.source_node_id;
                   const other = board?.nodes.find((node) => node.node_id === otherId);
-                  return <div className="kb-connection-row" key={edge.edge_id}><strong>{edge.relationship_type.replaceAll("_", " ")}</strong><span>{other?.label || "Related source"}</span><small>{typeof edge.metadata?.member_book_title === "string" ? `${edge.metadata.member_book_title} · ` : ""}{edge.extraction_method || "Semantica"} · {edge.confidence?.toFixed(2) ?? "n/a"} · {edge.verification_status}</small>{edge.evidence_text && <p>{cleanPassage(edge.evidence_text).slice(0, 240)}</p>}{edge.verification_status === "suggested" && <div className="kb-review-actions"><button type="button" onClick={() => void reviewRelationship(edge, "confirm")}>Confirm</button><button type="button" onClick={() => void reviewRelationship(edge, "dismiss")}>Dismiss</button></div>}</div>;
+                  return <div className="kb-connection-row" key={edge.edge_id}><strong>{edge.relationship_type.replaceAll("_", " ")}</strong><span>{other?.label || "Related source"}</span><small>{typeof edge.metadata?.member_book_title === "string" ? `${edge.metadata.member_book_title} · ` : ""}{edge.extraction_method || "Sarvam 105B"} · {edge.confidence?.toFixed(2) ?? "n/a"} · {edge.verification_status}</small>{edge.evidence_text && <p>{cleanPassage(edge.evidence_text).slice(0, 240)}</p>}{edge.verification_status === "suggested" && <div className="kb-review-actions"><button type="button" onClick={() => void reviewRelationship(edge, "confirm")}>Confirm</button><button type="button" onClick={() => void reviewRelationship(edge, "dismiss")}>Dismiss</button></div>}</div>;
                 })}
                 {selectedConnections.length === 0 && selectedGraphEdges.length === 0 && <p className="kb-muted">No relationships are recorded for this item yet.</p>}
               </section>
@@ -794,7 +802,7 @@ export default function Graph({ uploads, loading }: Data) {
             </> : <>
               <h2>Select a canvas item</h2>
               <p className="kb-muted">The inspector opens only when an item is selected. Your canvas remains full width when it is closed.</p>
-              <section className="kb-inspector-section"><h3>Semantic engine</h3>{semanticStatus ? <><p className={semanticStatus.ready || semanticStatus.sarvam_ready ? "kb-engine-ready" : "kb-engine-warning"}>{semanticStatus.provider_policy_message || semanticStatus.message}</p><small>Semantica {semanticStatus.semantica_version} · Sarvam {semanticStatus.sarvam_ready ? "enabled" : "disabled"} · Qwen {semanticStatus.ollama_server_available && semanticStatus.model_available ? "ready" : "unavailable"} · {semanticStatus.selected_model}</small></> : <p>{semanticStatusError || "Checking engine…"}</p>}</section>
+              <section className="kb-inspector-section"><h3>AI provider</h3>{providerStatus ? <><p className={providerStatus.configured ? "kb-engine-ready" : "kb-engine-warning"}>{providerStatus.message}</p><small>{providerStatus.provider} · {providerStatus.selected_model} · hosted inference only</small></> : <p>{providerStatusError || "Checking Sarvam configuration…"}</p>}</section>
               <section className="kb-inspector-section"><h3>Current scope</h3><p>{bookFilter === "all" ? "All uploaded documents and personal learning records." : currentUpload?.title || "Selected document"}</p><p className="kb-muted">The original document remains separate from extracted suggestions and reader-created interpretations.</p></section>
             </>}
           </aside>
