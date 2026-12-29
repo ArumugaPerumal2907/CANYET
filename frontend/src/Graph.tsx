@@ -1,4 +1,4 @@
-import {
+﻿import {
   Background,
   BackgroundVariant,
   Controls,
@@ -11,6 +11,7 @@ import {
   ReactFlowProvider,
   useEdgesState,
   useNodesState,
+  useReactFlow,
   type Edge,
   type EdgeChangeset,
   type Node,
@@ -267,7 +268,7 @@ function readWorkspaceViewport(key: string): Viewport | undefined {
     if (!raw) return undefined;
     const value = JSON.parse(raw) as Partial<Viewport>;
     if (!Number.isFinite(value.x) || !Number.isFinite(value.y) || !Number.isFinite(value.zoom)) return undefined;
-    if ((value.zoom as number) < 0.12 || (value.zoom as number) > 1.8) return undefined;
+    if ((value.zoom as number) < 0.12 || (value.zoom as number) > 2.4) return undefined;
     return { x: value.x as number, y: value.y as number, zoom: value.zoom as number };
   } catch {
     return undefined;
@@ -283,6 +284,18 @@ function saveWorkspaceViewport(key: string, viewport: Viewport): void {
 }
 
 const nodeTypes = { canyet: KnowledgeCardNode };
+
+function CanvasNavigation({ zoom }: { zoom: number }) {
+  const { fitView } = useReactFlow<BoardFlowNode, BoardFlowEdge>();
+  return (
+    <Panel position="top-right" className="kb-canvas-navigation">
+      <span className="kb-canvas-zoom" aria-live="polite">{Math.round(zoom * 100)}%</span>
+      <button type="button" onClick={() => void fitView({ padding: 0.18, maxZoom: 1.05, duration: 220 })} title="Fit all visible items in the canvas">
+        Fit canvas
+      </button>
+    </Panel>
+  );
+}
 
 function Canvas({
   nodes,
@@ -306,6 +319,7 @@ function Canvas({
   viewportKey: string;
 }) {
   const initialViewport = readWorkspaceViewport(viewportKey);
+  const [zoom, setZoom] = useState(initialViewport?.zoom ?? 1);
   return (
     <ReactFlowProvider key={viewportKey}>
       <div className="kb-flow-viewport">
@@ -322,17 +336,19 @@ function Canvas({
           onNodeDragStop={onNodeDragStop}
           fitView={!initialViewport}
           fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
+          onMove={(_event, viewport) => setZoom(viewport.zoom)}
           onMoveEnd={(_event, viewport) => saveWorkspaceViewport(viewportKey, viewport)}
           zoomOnScroll
           zoomOnPinch
           zoomOnDoubleClick={false}
           preventScrolling
           minZoom={0.12}
-          maxZoom={1.8}
+          maxZoom={2.4}
           nodesConnectable={false}
           edgesReconnectable={false}
           deleteKeyCode={null}
           panOnDrag={true}
+          panActivationKeyCode="Space"
           multiSelectionKeyCode="Shift"
           proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{ type: "smoothstep" }}
@@ -340,6 +356,7 @@ function Canvas({
           <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#deded3" />
           <Controls position="bottom-left" showInteractive={false} />
           <MiniMap pannable zoomable position="bottom-right" nodeColor={(node) => nodeAccent((node.data as BoardNodeData).color)} />
+          <CanvasNavigation zoom={zoom} />
           <Panel position="top-left" className="kb-flow-mode-label">
             {mode === "graph" ? "Knowledge graph · sources and relationships" : "Blackboard · your notes and ideas"}
           </Panel>
@@ -740,7 +757,7 @@ export default function Graph({ uploads, loading }: Data) {
               onPaneClick={() => { if (!connectMode) { setSelectedRef(""); setInspectorOpen(false); } }}
               onNodeDragStop={(event, node) => void onNodeDragStop(event, node)}
               mode={mode}
-              viewportKey={`canyet:knowledge-workspace:${mode}:${bookFilter}`}
+              viewportKey={`canyet:knowledge-workspace:${mode}:${bookFilter}:canvas-v2`}
             />
             {nodes.length === 0 && (
               <div className="kb-empty-overlay">
@@ -813,3 +830,4 @@ export default function Graph({ uploads, loading }: Data) {
     </section>
   );
 }
+

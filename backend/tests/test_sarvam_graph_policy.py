@@ -243,13 +243,109 @@ class SarvamGraphEvidencePolicyTests(unittest.TestCase):
         self.assertEqual(entity_meta["source_provenance"]["source_id"], "1")
         self.assertEqual(result["relation_evidence"][("evidence retrieval", "SUPPORTS", "grounded answers")], passage)
 
-    def test_response_schema_requires_both_arrays_and_disallows_extra_fields(self):
-        response_format = sarvam_graph._response_format()
-        schema = response_format["json_schema"]["schema"]
-        self.assertEqual(response_format["type"], "json_schema")
-        self.assertTrue(response_format["json_schema"]["strict"])
-        self.assertEqual(set(schema["required"]), {"entities", "relationships"})
-        self.assertFalse(schema["additionalProperties"])
+    def test_semantica_projection_preserves_missing_confidence(self):
+        passage = "Pandas supports data manipulation."
+        raw = {
+            "entities": [
+                {"text": "Pandas", "type": "TECHNOLOGY"},
+                {"text": "data manipulation", "type": "CONCEPT"},
+            ],
+            "relationships": [
+                {
+                    "subject": "Pandas",
+                    "predicate": "SUPPORTS",
+                    "object": "data manipulation",
+                }
+            ],
+        }
+
+        validated = sarvam_graph._validated_extraction(raw, passage)
+        builder = FakeSemanticaGraphBuilder()
+
+        result = sarvam_graph._build_semantica_projection(
+            validated,
+            passage,
+            {
+                "source_type": "ocr_page",
+                "source_id": "1",
+                "page_number": 1,
+                "normalization_method": "html_cleanup_nfc",
+            },
+            "book-1",
+            FakeSemanticaEntity,
+            FakeSemanticaRelation,
+            builder,
+        )
+
+        self.assertEqual(len(result["entities"]), 2)
+        self.assertEqual(len(result["relationships"]), 1)
+        self.assertTrue(all(item["confidence"] is None for item in result["entities"]))
+        self.assertIsNone(result["relationships"][0]["confidence"])
+        self.assertEqual(result["relationships"][0]["type"], "SUPPORTS")
+
+    def test_prompt_contract_matches_successful_direct_extraction_style(self):
+        messages = sarvam_graph._model_prompt(
+            "Sample book",
+            {"text": "Python is a programming language."},
+        )
+        system_prompt = messages[0]["content"]
+        self.assertIn("information extraction system", system_prompt)
+        self.assertIn("Entity extraction is independent", system_prompt)
+        self.assertIn('"entities"', system_prompt)
+        self.assertIn('"relationships"', system_prompt)
+        self.assertNotIn("Allowed entity types:", system_prompt)
+        self.assertNotIn("Allowed relationship predicates:", system_prompt)
+
+    def test_direct_sarvam_labels_are_normalized_without_fabricating_confidence(self):
+        passage = "Pandas supports data manipulation."
+        raw = {
+            "entities": [
+                {"text": "Pandas", "type": "software library"},
+                {"text": "data manipulation", "type": "capability"},
+            ],
+            "relationships": [
+                {
+                    "subject": "Pandas",
+                    "predicate": "supports",
+                    "object": "data manipulation",
+                }
+            ],
+        }
+
+        result = sarvam_graph._validated_extraction(raw, passage)
+
+        self.assertEqual(result["diagnostics"]["candidate_entities"], 2)
+        self.assertEqual(result["diagnostics"]["accepted_entities"], 2)
+        self.assertEqual(result["diagnostics"]["candidate_relationships"], 1)
+        self.assertEqual(result["diagnostics"]["accepted_relationships"], 1)
+        self.assertEqual(
+            {item["type"] for item in result["entities"]},
+            {"TECHNOLOGY", "CONCEPT"},
+        )
+        self.assertTrue(all(item["confidence"] is None for item in result["entities"]))
+        self.assertIsNone(result["relationships"][0]["confidence"])
+        self.assertEqual(result["relationships"][0]["type"], "SUPPORTS")
+
+    def test_unknown_provider_predicate_is_not_guessed(self):
+        passage = "Pandas supports data manipulation."
+        raw = {
+            "entities": [
+                {"text": "Pandas", "type": "software library"},
+                {"text": "data manipulation", "type": "capability"},
+            ],
+            "relationships": [
+                {
+                    "subject": "Pandas",
+                    "predicate": "is a software library for",
+                    "object": "data manipulation",
+                }
+            ],
+        }
+        result = sarvam_graph._validated_extraction(raw, passage)
+        self.assertEqual(result["relationships"], [])
+        self.assertEqual(
+            result["diagnostics"]["rejected_counts"]["invalid_relationship"], 1
+        )
 
     def test_sarvam_request_uses_v2_header_model_and_one_call(self):
         calls = []
@@ -261,7 +357,10 @@ class SarvamGraphEvidencePolicyTests(unittest.TestCase):
             self.assertEqual(request.url.path, "/v2/chat/completions")
             self.assertEqual(request.headers.get("api-subscription-key"), "test-key")
             self.assertEqual(body["model"], "sarvam-105b")
-            self.assertEqual(body["response_format"]["type"], "json_schema")
+            self.assertEqual(body["temperature"], 0.2)
+            self.assertEqual(body["response_format"], {"type": "json_object"})
+            self.assertIn("reasoning_effort", body)
+            self.assertIsNone(body["reasoning_effort"])
             return httpx.Response(200, json={
                 "id": "request-1",
                 "model": "sarvam-105b",

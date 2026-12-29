@@ -43,8 +43,11 @@ function View({ id, uploads, states, refresh }: Data & { id: string }) {
     const history = chat.slice(-8).map(m => ({ ...m, content: m.content.slice(0, 4000) }))
     setChat(c => [...c, { role: 'user', content: question }]); setQ(''); setBusy(true)
     try {
-      const r = await askMentor({ book_title: (own ?? sample!).title, chapter_title: own ? `Page ${page}` : sample!.chapters[page - 1], passage: (sel || text).slice(0, 12000), question, history })
-      setChat(c => [...c, { role: 'assistant', content: r.answer }])
+      const r = await askMentor({ book_title: (own ?? sample!).title, chapter_title: own ? `Page ${page}` : sample!.chapters[page - 1], passage: (sel || text).slice(0, 12000), question, history, book_id: own?.id, current_page: own ? page : undefined, interaction_id: own ? crypto.randomUUID() : undefined })
+      const citations = r.sources_used?.length ? `\n\nRetrieved context pages: ${r.sources_used.map(n => `Page ${n}`).join(', ')}` : ''
+      setChat(c => [...c, { role: 'assistant', content: `${r.answer}${citations}` }])
+      if (own && r.graph_saved) setNotice('Your question and answer were saved to the reading knowledge graph.')
+      else if (own && r.graph_status === 'graph_pending') setNotice('Your question and answer are stored; graph projection is pending. The answer is available without another Sarvam request.')
     } catch (e) { fail(e as Error) }
     setBusy(false)
   }
@@ -61,11 +64,12 @@ function View({ id, uploads, states, refresh }: Data & { id: string }) {
       {own && <iframe key={page} title="Original PDF" src={`${pdfFileUrl(id)}#page=${page}`} />}
     </div>
     <div className="side">
-      <h2>Mentor</h2>
-      {chat.map((m, i) => <div key={i}><p className={m.role}>{m.content}</p>{own && m.role === 'assistant' && <button onClick={() => addNote(id, page, `${chat[i - 1]?.content}\n${m.content}`.slice(0, 5000)).then(refresh).then(() => setNotice('Added to your knowledge graph')).catch(fail)}>Add to graph</button>}</div>)}
+      <h2>Ask this book</h2>
+      <p>Ask questions across this book. CANYET retrieves relevant pages and Sarvam helps connect the ideas with page evidence.</p>
+      {chat.map((m, i) => <div key={i}><p className={m.role} style={{ whiteSpace: 'pre-wrap' }}>{m.content}</p>{own && m.role === 'assistant' && <button onClick={() => addNote(id, page, `${chat[i - 1]?.content}\n${m.content}`.slice(0, 5000)).then(refresh).then(() => setNotice('Saved as a reader note')).catch(fail)}>Save answer as note</button>}</div>)}
       {busy && <p>Thinking…</p>}
       {sel && <p>Asking about your selection.</p>}
-      <form onSubmit={e => { e.preventDefault(); void ask() }}><input aria-label="Question" maxLength={2000} value={q} onChange={e => setQ(e.target.value)} placeholder="Ask about this page" disabled={!text} /><button disabled={busy || !text}>Ask</button></form>
+      <form onSubmit={e => { e.preventDefault(); void ask() }}><input aria-label="Question" maxLength={2000} value={q} onChange={e => setQ(e.target.value)} placeholder="Ask a question about this book???" disabled={!text} /><button disabled={busy || !text}>Ask</button></form>
       {['Explain simply', 'Explain in Tamil', 'Give an example'].map(s => <button key={s} onClick={() => setQ(s)}>{s}</button>)}
       {own && <><h2>Notes</h2>
         {states[id]?.notes.filter(n => n.page_number === page).map(n => <p key={n.id}>{n.content}</p>)}

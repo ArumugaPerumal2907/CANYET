@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { HashRouter, NavLink, Route, Routes } from 'react-router-dom'
-import { Home as H, Compass, Library, Bookmark, Upload, Network, Users } from 'lucide-react'
+import { Home as H, Compass, Library, Bookmark, Upload, Network, Users, BrainCircuit } from 'lucide-react'
 import { fetchLibrary, fetchReaderState } from './services/reader'
 import type { LibraryBook, ReaderState } from './services/reader'
 import { Home, Shelves, Saved, Publish, Soon } from './pages'
 import Reader from './Reader'
 import Graph from './Graph'
+import ReadingMirror from './ReadingMirror'
 
 export type Data = { uploads: LibraryBook[]; states: Record<string, ReaderState>; loading: boolean; error: string; refresh: () => Promise<void> }
 
-const nav = [['/', 'Home', H], ['/explore', 'Explore books', Compass], ['/library', 'My library', Library], ['/saved', 'Saved passages', Bookmark], ['/publish', 'Publish a book', Upload], ['/graph', 'Knowledge Blackboard', Network], ['/community', 'Community', Users]] as const
+const nav = [['/', 'Home', H], ['/explore', 'Explore books', Compass], ['/library', 'My library', Library], ['/saved', 'Saved passages', Bookmark], ['/publish', 'Publish a book', Upload], ['/mirror', 'Reading Mirror', BrainCircuit], ['/graph', 'Knowledge Blackboard', Network], ['/community', 'Community', Users]] as const
 
 export default function App() {
   const [uploads, setUploads] = useState<LibraryBook[]>([])
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/library" element={<Shelves key="l" {...data} mode="library" />} />
         <Route path="/saved" element={<Saved {...data} />} />
         <Route path="/publish" element={<Publish {...data} />} />
+        <Route path="/mirror" element={<ReadingMirror {...data} />} />
         <Route path="/graph" element={<Graph {...data} />} />
         <Route path="/community" element={<Soon title="Community" text="Reading circles arrive after sign-in and social APIs are built." />} />
         <Route path="/read/:id" element={<Reader {...data} />} />

@@ -9,6 +9,9 @@ export interface MentorRequest {
   passage: string;
   question: string;
   history: MentorMessage[];
+  book_id?: string;
+  current_page?: number;
+  interaction_id?: string;
 }
 
 export interface MentorResponse {
@@ -21,6 +24,12 @@ export interface MentorResponse {
     completion_tokens: number;
     total_tokens: number;
   };
+  sources_used?: number[];
+  interaction_id?: string;
+  graph_saved?: boolean | null;
+  graph_status?: string;
+  graph_error?: string | null;
+  graph_summary?: { nodes_added_or_updated: number; edges_added_or_updated: number; concepts_saved: number; insights_saved: number; connections_saved: number; semantica: string } | null;
 }
 
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");

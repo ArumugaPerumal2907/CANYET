@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.cross_book_graph import get_cross_book_index, rebuild_cross_book_index
+from app.services.cross_book_semantic import discover_cross_book_semantic_links, SemanticDiscoveryError
 from app.services.knowledge_graph import (
     confirm_relationship,
     delete_relationship,
@@ -56,6 +57,19 @@ def rebuild_cross_book_index_route():
             detail=f"Cross-book index build failed: {type(error).__name__}: {error}",
         )
 
+
+class CrossBookSemanticRequest(BaseModel):
+    max_concepts: int = Field(default=48, ge=4, le=60)
+
+
+@router.post("/cross-book/semantic-discover")
+async def semantic_cross_book_discovery(request: CrossBookSemanticRequest):
+    try:
+        return await discover_cross_book_semantic_links(request.max_concepts)
+    except SemanticDiscoveryError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"Cross-book semantic discovery failed: {type(error).__name__}: {error}")
 
 @router.get("/{book_id}")
 def graph_for_book(book_id: str):
